@@ -4,4 +4,83 @@ format: html
 editor: visual
 ---
 
+# Data
+
+```{r}
+library(tidyverse)
+library(cansim)
+concerts <- read_csv("~/Downloads/rogers_arena_concerts.csv")
+```
+
+### 1. Correcting Data Errors
+
+```{r}
+concerts <- concerts |>
+  mutate(
+    pink_2024        = artist == "Pink" & year == 2024,
+    gross            = if_else(pink_2024, 6161081, gross),
+    tickets_sold     = if_else(pink_2024, 29424, tickets_sold),
+    capacity         = if_else(pink_2024, 29424, capacity),
+    pct_sold         = if_else(pink_2024, 100, pct_sold),
+    avg_ticket_price = if_else(pink_2024, gross / tickets_sold, avg_ticket_price)
+  ) |>
+  select(-pink_2024)
+```
+
+Wikipedia's figures for Pink's 2024 shows were rounded and unsourced, so they were replaced with figures from Touring Data.
+
+```{r}
+concerts <- concerts |>
+  mutate(
+    jb_2010          = artist == "Justin Bieber" & year == 2010,
+    gross            = if_else(jb_2010, 769285, gross),
+    avg_ticket_price = if_else(jb_2010, gross / tickets_sold, avg_ticket_price)
+  ) |>
+  select(-jb_2010)
+```
+
+Revenue for Justin Bieber's 2010 show was corrected from \$269,285 to \$769,285, based on an archived copy of the Wikipedia page. The current figure appears to be an editing error
+
+### 2. Convert to Canadian dollars
+
+```{r}
+fx <- read_csv("exchange_rate.csv")
+ 
+concerts <- concerts |>
+  select(-any_of(c("cad_per_usd", "price_cad"))) |>
+  mutate(fx_month = floor_date(first_date, "month")) |>
+  left_join(fx, by = "fx_month") |>
+  mutate(price_cad = avg_ticket_price * cad_per_usd)
+```
+
+### 2. Adjust for inflation
+
+```{r}
+cpi_ca <- read_csv("cpi_canada.csv", show_col_types = FALSE)
+
+
+base_ca <- cpi_ca |> filter(fx_month == as.Date("2025-01-01")) |> pull(cpi_ca)
+
+concerts <- concerts |>
+  select(-any_of(c("cpi_ca", "real_price_cad"))) |>
+  left_join(cpi_ca, by = "fx_month") |>
+  mutate(real_price_cad = price_cad * base_ca / cpi_ca)
+
+sum(is.na(concerts$real_price_cad)) 
+```
+
+### 4. Create the Genre Groups
+
+```{r}
+concerts <- concerts |>
+  mutate(
+    genre_group = if_else(genre %in% c("Latin", "Country"), "Other", genre),
+    genre_group = relevel(factor(genre_group), ref = "Pop")
+  )
+
+count(concerts, genre_group)
+concerts %>% filter(genre_group == "Other")
+```
+
+To simplify genres i created a "Other" group with Country and Latin concerts
 
