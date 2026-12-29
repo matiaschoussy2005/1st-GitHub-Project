@@ -9,7 +9,7 @@ editor: visual
 ```{r}
 library(tidyverse)
 library(cansim)
-concerts <- read_csv("~/Downloads/rogers_arena_concerts.csv")
+concerts <- read_csv("rogers_arena_concerts.csv")
 ```
 
 ### 1. Correcting Data Errors
@@ -84,3 +84,80 @@ concerts %>% filter(genre_group == "Other")
 
 To simplify genres i created a "Other" group with Country and Latin concerts
 
+# Exploration
+
+### 1. Price Skewness and Outliers
+
+```{r}
+#| label: fig-price-hist
+#| fig-cap: "Distribution of average ticket prices at Rogers Arena"
+ggplot(concerts, aes(x = real_price_cad)) +
+  geom_histogram(bins = 25, fill = "lightblue", color = "gray") +
+  labs(x = "Average ticket price (January 2025 CAD)", y = "Bookings") +
+  theme_minimal()
+```
+
+Most concerts had an average ticket price between \$80 and \$150 (in January 2025 CAD). The distribution is slightly right-skewed, with a few shows above 250. The minimum values is \$25 for Justin Bieber on 2010 this seems to be more likely to be a data error so we made the choice to deleted. I model the log of price so that the coefficients can be interpreted as approximate percentage changes.
+
+```{r}
+#| label: tbl-price-summary
+#| tbl-cap: "Summary of average ticket prices at Rogers Arena (January 2025 CAD)"
+concerts |>
+  summarise(
+    Bookings             = n(),
+    Mean                 = mean(real_price_cad),
+    Median               = median(real_price_cad),
+    `Standard deviation` = sd(real_price_cad),
+    Minimum              = min(real_price_cad),
+    `25th percentile`    = quantile(real_price_cad, 0.25),
+    `75th percentile`    = quantile(real_price_cad, 0.75),
+    Maximum              = max(real_price_cad)
+  ) |>
+  pivot_longer(everything(), names_to = "Statistic", values_to = "Value") |>
+  knitr::kable(digits = 0)
+```
+
+### 2. Price Evolution Throught the Years
+
+```{r}
+#| label: fig-price-time
+#| fig-cap: "Average ticket prices at Rogers Arena, 1997–2026, adjusted for inflation"
+ggplot(concerts, aes(x = first_date, y = real_price_cad)) +
+  geom_point(alpha = 0.6, color = "steelblue") +
+  geom_smooth(method = "lm", color = "orange") +
+  scale_y_log10() +
+  labs(x = NULL, y = "Average ticket price (January 2025 CAD, log scale)") +
+  theme_minimal()
+```
+
+```{r}
+library(fixest)
+m1 <- feols(log(real_price_cad) ~ year, data = concerts, cluster = ~artist)
+
+b  <- coef(m1)["year"]
+ci <- as.numeric(confint(m1)["year", c("2.5 %", "97.5 %")])
+
+tibble(
+  Measure     = c("Increase per year (%)", "Total increase, 1997–2026 (%)"),
+  Estimate    = 100 * (exp(b * c(1, 29)) - 1),
+  `Low (95%)`  = 100 * (exp(ci[1] * c(1, 29)) - 1),
+  `High (95%)` = 100 * (exp(ci[2] * c(1, 29)) - 1)
+) |>
+  knitr::kable(digits = 1)
+```
+
+After adjusting for inflation, average ticket prices at Rogers Arena rose by about 1.6% per year, or roughly 58% between 1997 and 2026.
+
+### 3 Price Difference Between Genres
+
+```{r}
+#| label: fig-price-genre
+#| fig-cap: "Average ticket prices at Rogers Arena by genre, adjusted for inflation"
+ggplot(concerts, aes(x = reorder(genre_group, real_price_cad, median),
+                     y = real_price_cad)) +
+  geom_boxplot(fill = "lightblue") +
+  labs(x = NULL, y = "Average ticket price (January 2025 CAD)") +
+  theme_minimal()
+```
+
+There all seem to have a similar distribution apart form Hip Hop concerts that seem to have a higher average ticekt price distribution
